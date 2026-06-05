@@ -1,0 +1,43 @@
+{
+  "_embedded": {
+    "events": [
+      {
+        "name": "Radiohead Live",
+        "url": "https://www.ticketmaster.com/event/radiohead",
+        "dates": {
+          "start": {
+            "localDate": "2026-07-01",
+            "localTime": "20:00:00",
+            "dateTime": "2026-07-01T18:00:00Z"
+          }
+        },
+        "priceRanges": [
+          {"type": "standard", "currency": "EUR", "min": 45.0, "max": 120.0}
+        ],
+        "_embedded": {
+          "venues": [
+            {
+              "name": "Mercedes-Benz Arena",
+              "city": {"name": "Berlin"},
+              "country": {"name": "Germany", "countryCode": "DE"}
+            }
+          ]
+        }
+      },
+      {
+        "name": "Open Air Festival",
+        "url": "https://www.ticketmaster.com/event/openair",
+        "dates": {"start": {"localDate": "2026-07-05"}},
+        "_embedded": {
+          "venues": [
+            {
+              "name": "Tempelhof Field",
+              "city": {"name": "Berlin"},
+              "country": {"name": "Germany", "countryCode": "DE"}
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
