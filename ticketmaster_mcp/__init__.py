@@ -1,0 +1,1 @@
+"""Ticketmaster Events MCP server."""
