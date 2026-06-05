@@ -9,18 +9,10 @@ An MCP server that lets an LLM search for events and concerts by **location**
 (town/city, or latitude+longitude) within a **time window** (e.g. the next 30
 days) and returns a structured list of events, each with date, venue, and town.
 
-## Background / data source decision
+## Data source
 
-The original idea named the **Bandsintown API**. Investigation showed
-Bandsintown's free, self-serve public API is **artist-centric**: its documented
-endpoint is `https://rest.bandsintown.com/artists/{artist}/events/` — you query
-events *for a named artist*. True location-based event *discovery* ("what's
-happening near this town in the next 30 days?") lives in Bandsintown's
-**Partner API**, which requires applying for and being granted partner access.
-That does not fit a self-serve project.
-
-We therefore build on the **Ticketmaster Discovery API**, which provides exactly
-the required capability behind a **free, instant, self-serve API key**:
+We build on the **Ticketmaster Discovery API**, which provides exactly the
+required capability behind a **free, instant, self-serve API key**:
 
 - Location search by `city`, by `latlong` + `radius` (with `unit=km`), or postal code
 - Time-window filtering via `startDateTime` / `endDateTime`
@@ -37,7 +29,6 @@ Endpoint: `GET https://app.ticketmaster.com/discovery/v2/events.json`
 
 ## Non-goals
 
-- No Bandsintown integration (artist-centric, wrong fit).
 - No multi-source aggregation. Single data source (Ticketmaster).
 - No caching layer, database, or persistence.
 - No UI — this is a backend MCP server only.
