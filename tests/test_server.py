@@ -49,3 +49,84 @@ def test_resolve_window_explicit_end_wins():
 def test_to_utc_start_and_end_of_day():
     assert to_utc("2026-07-01") == "2026-07-01T00:00:00Z"
     assert to_utc("2026-07-01", end_of_day=True) == "2026-07-01T23:59:59Z"
+
+
+import httpx
+
+import ticketmaster_mcp.server as server_module
+from ticketmaster_mcp.ticketmaster import DISCOVERY_URL
+from ticketmaster_mcp.server import search_events
+
+
+def _patch_search(monkeypatch, result=None, exc=None):
+    def fake_search(params, transport=None):
+        if exc is not None:
+            raise exc
+        return result
+
+    monkeypatch.setattr(server_module, "search", fake_search)
+
+
+def test_search_events_requires_api_key(monkeypatch):
+    monkeypatch.delenv("TICKETMASTER_API_KEY", raising=False)
+    with pytest.raises(ValueError, match="TICKETMASTER_API_KEY"):
+        search_events(location="Berlin")
+
+
+def test_search_events_returns_mapped_events(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    raw = {
+        "_embedded": {
+            "events": [
+                {
+                    "name": "Show",
+                    "dates": {"start": {"localDate": "2026-07-01"}},
+                    "_embedded": {"venues": [{"name": "Hall", "city": {"name": "Berlin"}}]},
+                }
+            ]
+        }
+    }
+    _patch_search(monkeypatch, result=raw)
+    out = search_events(location="Berlin", days_ahead=30)
+    assert out["count"] == 1
+    assert out["events"][0]["name"] == "Show"
+    assert out["events"][0]["town"] == "Berlin"
+
+
+def test_search_events_empty_returns_note(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    _patch_search(monkeypatch, result={"_embedded": {"events": []}})
+    out = search_events(location="Nowhere")
+    assert out["events"] == []
+    assert "no events found" in out["note"]
+
+
+def test_search_events_invalid_location_makes_no_call(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+
+    def boom(params, transport=None):
+        raise AssertionError("search must not be called")
+
+    monkeypatch.setattr(server_module, "search", boom)
+    with pytest.raises(ValueError, match="location"):
+        search_events()
+
+
+def test_search_events_maps_401_to_clean_message(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    request = httpx.Request("GET", DISCOVERY_URL)
+    response = httpx.Response(401, request=request)
+    _patch_search(
+        monkeypatch,
+        exc=httpx.HTTPStatusError("401", request=request, response=response),
+    )
+    with pytest.raises(RuntimeError, match="API key"):
+        search_events(location="Berlin")
+
+
+def test_search_events_maps_network_error(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    request = httpx.Request("GET", DISCOVERY_URL)
+    _patch_search(monkeypatch, exc=httpx.ConnectError("boom", request=request))
+    with pytest.raises(RuntimeError, match="reach Ticketmaster"):
+        search_events(location="Berlin")

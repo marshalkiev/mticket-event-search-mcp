@@ -1,6 +1,7 @@
 """FastMCP server exposing the search_events tool over stdio."""
 
 import os
+from dataclasses import asdict
 from datetime import date, timedelta
 
 import httpx
@@ -42,6 +43,75 @@ def resolve_window(
 def to_utc(iso_date: str, end_of_day: bool = False) -> str:
     clock = "23:59:59" if end_of_day else "00:00:00"
     return f"{iso_date}T{clock}Z"
+
+
+@mcp.tool()
+def search_events(
+    location: str | None = None,
+    latitude: float | None = None,
+    longitude: float | None = None,
+    radius_km: int = 50,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    days_ahead: int | None = None,
+    category: str = "music",
+    keyword: str | None = None,
+    limit: int = 20,
+) -> dict:
+    """Search events/concerts by location and time window.
+
+    Provide either `location` (a town/city) or both `latitude` and `longitude`.
+    `radius_km` applies to the search area (default 50 km). The time window
+    defaults to starting today; pass `days_ahead` (e.g. 30) or an explicit
+    `end_date` (ISO YYYY-MM-DD). `category` defaults to "music"; override it for
+    other segments (e.g. "sports", "theatre"). `keyword` filters by free text.
+    """
+    api_key = os.environ.get("TICKETMASTER_API_KEY")
+    if not api_key:
+        raise ValueError(
+            "TICKETMASTER_API_KEY is not set. Get a free key at "
+            "https://developer.ticketmaster.com/ and export it."
+        )
+
+    validate_location(location, latitude, longitude)
+    start, end = resolve_window(start_date, end_date, days_ahead)
+
+    params = build_params(
+        api_key=api_key,
+        location=location,
+        latitude=latitude,
+        longitude=longitude,
+        radius_km=radius_km,
+        start_datetime=to_utc(start),
+        end_datetime=to_utc(end, end_of_day=True) if end else None,
+        category=category,
+        keyword=keyword,
+        limit=limit,
+    )
+
+    try:
+        data = search(params)
+    except httpx.HTTPStatusError as exc:
+        code = exc.response.status_code
+        if code == 401:
+            raise RuntimeError(
+                "Ticketmaster rejected the API key (401). Check TICKETMASTER_API_KEY."
+            )
+        if code == 429:
+            raise RuntimeError(
+                "Ticketmaster rate limit reached (429). Try again later."
+            )
+        raise RuntimeError(f"Ticketmaster API error ({code}).")
+    except httpx.RequestError as exc:
+        raise RuntimeError(
+            f"Could not reach Ticketmaster ({exc.__class__.__name__})."
+        )
+
+    raw_events = data.get("_embedded", {}).get("events", [])
+    events = [asdict(event_from_raw(e)) for e in raw_events]
+    if not events:
+        return {"events": [], "note": "no events found for these criteria"}
+    return {"events": events, "count": len(events)}
 
 
 def main() -> None:
