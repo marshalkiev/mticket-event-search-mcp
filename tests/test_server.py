@@ -130,3 +130,27 @@ def test_search_events_maps_network_error(monkeypatch):
     _patch_search(monkeypatch, exc=httpx.ConnectError("boom", request=request))
     with pytest.raises(RuntimeError, match="reach Ticketmaster"):
         search_events(location="Berlin")
+
+
+def test_search_events_maps_429_to_rate_limit_message(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    request = httpx.Request("GET", DISCOVERY_URL)
+    response = httpx.Response(429, request=request)
+    _patch_search(
+        monkeypatch,
+        exc=httpx.HTTPStatusError("429", request=request, response=response),
+    )
+    with pytest.raises(RuntimeError, match="rate limit"):
+        search_events(location="Berlin")
+
+
+def test_search_events_maps_other_status_to_generic_message(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    request = httpx.Request("GET", DISCOVERY_URL)
+    response = httpx.Response(500, request=request)
+    _patch_search(
+        monkeypatch,
+        exc=httpx.HTTPStatusError("500", request=request, response=response),
+    )
+    with pytest.raises(RuntimeError, match="Ticketmaster API error"):
+        search_events(location="Berlin")
