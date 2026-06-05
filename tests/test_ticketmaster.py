@@ -52,3 +52,31 @@ def test_date_window_included_when_present():
     )
     assert params["startDateTime"] == "2026-07-01T00:00:00Z"
     assert params["endDateTime"] == "2026-07-31T23:59:59Z"
+
+
+import httpx
+import pytest
+
+from ticketmaster_mcp.ticketmaster import DISCOVERY_URL, search
+
+
+def test_search_hits_discovery_endpoint_and_returns_json():
+    captured = {}
+
+    def handler(request):
+        captured["url"] = str(request.url)
+        return httpx.Response(200, json={"_embedded": {"events": []}})
+
+    data = search({"apikey": "x", "city": "Berlin"}, transport=httpx.MockTransport(handler))
+
+    assert data == {"_embedded": {"events": []}}
+    assert captured["url"].startswith(DISCOVERY_URL)
+    assert "city=Berlin" in captured["url"]
+
+
+def test_search_raises_on_http_error_status():
+    def handler(request):
+        return httpx.Response(401, json={"fault": "bad key"})
+
+    with pytest.raises(httpx.HTTPStatusError):
+        search({"apikey": "bad"}, transport=httpx.MockTransport(handler))
