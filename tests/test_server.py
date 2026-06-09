@@ -144,6 +144,30 @@ def test_search_events_maps_429_to_rate_limit_message(monkeypatch):
         search_events(location="Berlin")
 
 
+def _patch_run(monkeypatch):
+    calls = []
+
+    def fake_run(transport="stdio", **kwargs):
+        calls.append(transport)
+
+    monkeypatch.setattr(server_module.mcp, "run", fake_run)
+    return calls
+
+
+def test_main_defaults_to_streamable_http(monkeypatch):
+    monkeypatch.delenv("MCP_TRANSPORT", raising=False)
+    calls = _patch_run(monkeypatch)
+    server_module.main()
+    assert calls == ["streamable-http"]
+
+
+def test_main_runs_stdio_when_requested(monkeypatch):
+    monkeypatch.setenv("MCP_TRANSPORT", "stdio")
+    calls = _patch_run(monkeypatch)
+    server_module.main()
+    assert calls == ["stdio"]
+
+
 def test_search_events_maps_other_status_to_generic_message(monkeypatch):
     monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
     request = httpx.Request("GET", DISCOVERY_URL)

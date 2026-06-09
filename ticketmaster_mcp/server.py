@@ -1,4 +1,4 @@
-"""FastMCP server exposing the search_events tool over stdio."""
+"""FastMCP server exposing the search_events tool over streamable HTTP or stdio."""
 
 import os
 from dataclasses import asdict
@@ -10,7 +10,12 @@ from mcp.server.fastmcp import FastMCP
 from .models import event_from_raw
 from .ticketmaster import build_params, search
 
-mcp = FastMCP("ticketmaster-events")
+mcp = FastMCP(
+    "ticketmaster-events",
+    host=os.environ.get("MCP_HOST", "127.0.0.1"),
+    port=int(os.environ.get("MCP_PORT", "8000")),
+    stateless_http=True,
+)
 
 
 def validate_location(
@@ -115,4 +120,8 @@ def search_events(
 
 
 def main() -> None:
-    mcp.run()
+    transport = os.environ.get("MCP_TRANSPORT", "streamable-http")
+    if transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(transport="streamable-http")
