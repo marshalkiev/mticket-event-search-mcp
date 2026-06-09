@@ -144,6 +144,130 @@ def test_search_events_maps_429_to_rate_limit_message(monkeypatch):
         search_events(location="Berlin")
 
 
+RAW_RESPONSE = {
+    "_embedded": {
+        "events": [
+            {
+                "id": "tm-1",
+                "name": "Show",
+                "dates": {"start": {"localDate": "2026-07-01"}},
+                "_embedded": {"venues": [{"name": "Hall", "city": {"name": "Berlin"}}]},
+            }
+        ]
+    }
+}
+
+
+def _forbid_repo_calls(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("cache repository must not be touched")
+
+    monkeypatch.setattr(server_module.cache, "get_cached_events", boom)
+    monkeypatch.setattr(server_module.cache, "store_search", boom)
+
+
+def test_no_database_url_skips_cache_entirely(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    _forbid_repo_calls(monkeypatch)
+    _patch_search(monkeypatch, result=RAW_RESPONSE)
+    out = search_events(location="Berlin")
+    assert out["count"] == 1
+
+
+def test_cache_hit_skips_api_call(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: object())
+    cached = {"events": [{"name": "Cached Show"}], "count": 1}
+    monkeypatch.setattr(
+        server_module.cache, "get_cached_events", lambda engine, fp, now: cached
+    )
+
+    def no_api(params, transport=None):
+        raise AssertionError("API must not be called on cache hit")
+
+    monkeypatch.setattr(server_module, "search", no_api)
+    assert search_events(location="Berlin") is cached
+
+
+def test_cache_miss_calls_api_and_stores(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    engine = object()
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: engine)
+    monkeypatch.setattr(
+        server_module.cache, "get_cached_events", lambda engine, fp, now: None
+    )
+    stored = {}
+
+    def fake_store(engine_arg, fingerprint, norm, events, note, now):
+        stored.update(
+            engine=engine_arg, fingerprint=fingerprint, norm=norm, events=events, note=note
+        )
+
+    monkeypatch.setattr(server_module.cache, "store_search", fake_store)
+    _patch_search(monkeypatch, result=RAW_RESPONSE)
+
+    out = search_events(location="Berlin", start_date="2026-07-01", days_ahead=30)
+    assert out["count"] == 1
+    assert stored["engine"] is engine
+    assert stored["norm"]["location"] == "berlin"
+    assert stored["norm"]["start"] == "2026-07-01"
+    assert stored["norm"]["end"] == "2026-07-31"
+    assert stored["events"][0]["tm_id"] == "tm-1"
+    assert stored["note"] is None
+
+
+def test_empty_result_stores_note(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: object())
+    monkeypatch.setattr(
+        server_module.cache, "get_cached_events", lambda engine, fp, now: None
+    )
+    stored = {}
+
+    def fake_store(engine_arg, fingerprint, norm, events, note, now):
+        stored.update(events=events, note=note)
+
+    monkeypatch.setattr(server_module.cache, "store_search", fake_store)
+    _patch_search(monkeypatch, result={"_embedded": {"events": []}})
+
+    out = search_events(location="Nowhere")
+    assert out["events"] == []
+    assert stored["events"] == []
+    assert "no events found" in stored["note"]
+
+
+def test_cache_read_failure_falls_back_to_api(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: object())
+
+    def broken_read(engine, fp, now):
+        raise ConnectionError("postgres down")
+
+    monkeypatch.setattr(server_module.cache, "get_cached_events", broken_read)
+    monkeypatch.setattr(server_module.cache, "store_search", broken_read)
+    _patch_search(monkeypatch, result=RAW_RESPONSE)
+
+    out = search_events(location="Berlin")
+    assert out["count"] == 1
+
+
+def test_cache_write_failure_still_returns_result(monkeypatch):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: object())
+    monkeypatch.setattr(
+        server_module.cache, "get_cached_events", lambda engine, fp, now: None
+    )
+
+    def broken_write(*args, **kwargs):
+        raise ConnectionError("postgres down")
+
+    monkeypatch.setattr(server_module.cache, "store_search", broken_write)
+    _patch_search(monkeypatch, result=RAW_RESPONSE)
+
+    out = search_events(location="Berlin")
+    assert out["count"] == 1
+
+
 def _patch_run(monkeypatch):
     calls = []
 

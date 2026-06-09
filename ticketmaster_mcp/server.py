@@ -1,14 +1,18 @@
 """FastMCP server exposing the search_events tool over streamable HTTP or stdio."""
 
+import logging
 import os
 from dataclasses import asdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 from mcp.server.fastmcp import FastMCP
 
+from . import cache, db
 from .models import event_from_raw
 from .ticketmaster import build_params, search
+
+logger = logging.getLogger(__name__)
 
 mcp = FastMCP(
     "ticketmaster-events",
@@ -81,6 +85,30 @@ def search_events(
     validate_location(location, latitude, longitude)
     start, end = resolve_window(start_date, end_date, days_ahead)
 
+    engine = db.get_engine()
+    fingerprint = norm = None
+    if engine is not None:
+        fingerprint, norm = cache.normalize_query(
+            location=location,
+            latitude=latitude,
+            longitude=longitude,
+            radius_km=radius_km,
+            start=start,
+            end=end,
+            category=category,
+            keyword=keyword,
+            limit=limit,
+        )
+        try:
+            hit = cache.get_cached_events(
+                engine, fingerprint, datetime.now(timezone.utc)
+            )
+        except Exception:
+            logger.warning("cache lookup failed; falling back to API", exc_info=True)
+            hit = None
+        if hit is not None:
+            return hit
+
     params = build_params(
         api_key=api_key,
         location=location,
@@ -115,8 +143,24 @@ def search_events(
     raw_events = data.get("_embedded", {}).get("events", [])
     events = [asdict(event_from_raw(e)) for e in raw_events]
     if not events:
-        return {"events": [], "note": "no events found for these criteria"}
-    return {"events": events, "count": len(events)}
+        result = {"events": [], "note": "no events found for these criteria"}
+    else:
+        result = {"events": events, "count": len(events)}
+
+    if engine is not None and fingerprint is not None:
+        try:
+            cache.store_search(
+                engine,
+                fingerprint,
+                norm,
+                events,
+                result.get("note"),
+                datetime.now(timezone.utc),
+            )
+        except Exception:
+            logger.warning("cache write failed; serving API result", exc_info=True)
+
+    return result
 
 
 def main() -> None:
