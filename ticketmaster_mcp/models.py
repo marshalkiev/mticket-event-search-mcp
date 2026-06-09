@@ -12,6 +12,7 @@ class Event:
     country: str | None
     url: str | None
     price_range: str | None
+    tm_id: str | None = None
 
 
 def _extract_date(raw: dict) -> str | None:
@@ -59,4 +60,5 @@ def event_from_raw(raw: dict) -> Event:
         country=country,
         url=raw.get("url"),
         price_range=_extract_price(raw),
+        tm_id=raw.get("id"),
     )

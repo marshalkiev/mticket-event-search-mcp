@@ -19,6 +19,7 @@ def test_maps_full_event():
         country="Germany",
         url="https://www.ticketmaster.com/event/radiohead",
         price_range="45.0-120.0 EUR",
+        tm_id="vvG1zZ9rad1ohead",
     )
 
 
@@ -38,6 +39,14 @@ def test_handles_missing_venue():
 def test_handles_missing_name():
     event = event_from_raw({})
     assert event.name == "Unknown event"
+
+
+def test_extracts_tm_id():
+    assert event_from_raw(EVENTS[1]).tm_id == "vvG1zZ90penA1r"
+
+
+def test_tm_id_none_when_missing():
+    assert event_from_raw({"name": "Mystery Show"}).tm_id is None
 
 
 def test_falls_back_to_datetime_when_no_local_date():

@@ -2,6 +2,7 @@
   "_embedded": {
     "events": [
       {
+        "id": "vvG1zZ9rad1ohead",
         "name": "Radiohead Live",
         "url": "https://www.ticketmaster.com/event/radiohead",
         "dates": {
@@ -25,6 +26,7 @@
         }
       },
       {
+        "id": "vvG1zZ90penA1r",
         "name": "Open Air Festival",
         "url": "https://www.ticketmaster.com/event/openair",
         "dates": {"start": {"localDate": "2026-07-05"}},
