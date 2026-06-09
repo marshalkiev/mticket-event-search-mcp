@@ -46,6 +46,81 @@ client):
 }
 ```
 
+## Connect from Claude chat
+
+There are two ways to use this server from Claude, depending on where Claude
+runs.
+
+### Claude.ai (web) — custom connector
+
+Claude.ai connects to custom connectors **from Anthropic's servers**, so it
+cannot reach `http://localhost:8000/mcp`. The server must be reachable on a
+public HTTPS URL. Custom connectors require a paid Claude plan (Pro or higher).
+
+1. Start the stack: `docker compose up --build` (server listens on port 8000).
+2. Expose it publicly — either deploy the compose stack on a host with a
+   public domain, or tunnel your local instance for testing:
+
+   ```bash
+   # ngrok
+   ngrok http 8000
+   # or cloudflared (no account needed for quick tunnels)
+   cloudflared tunnel --url http://localhost:8000
+   ```
+
+   Either prints a public URL like `https://<random>.ngrok-free.app`.
+3. In Claude.ai: **Settings → Connectors → Add custom connector**.
+4. Name it (e.g. `Ticketmaster Events`) and set the URL to your public URL
+   plus the MCP path:
+
+   ```
+   https://<your-public-host>/mcp
+   ```
+
+5. Save, then in a new chat open the search-and-tools menu and enable the
+   connector. Ask something like *"What concerts are in Berlin this month?"*
+   — Claude will call `search_events`.
+
+Note: this server has no authentication. A tunnel URL is unguessable but
+public — fine for trying it out, but don't leave it running unattended, and
+put it behind OAuth/a reverse proxy before any real deployment.
+
+### Claude Desktop — run locally over stdio
+
+Claude Desktop launches local MCP servers itself, so no tunnel is needed.
+With the package installed (`pip install -e .`), add this to
+`claude_desktop_config.json` (**Settings → Developer → Edit Config**):
+
+```json
+{
+  "mcpServers": {
+    "ticketmaster-events": {
+      "command": "ticketmaster-events-mcp",
+      "env": {
+        "TICKETMASTER_API_KEY": "your_key",
+        "MCP_TRANSPORT": "stdio"
+      }
+    }
+  }
+}
+```
+
+Restart Claude Desktop and the `search_events` tool appears in the tools
+menu. By default this runs uncached. To share the compose PostgreSQL cache,
+first expose its port (add `ports: ["5432:5432"]` to the `postgres` service
+in `docker-compose.yml`), then add to the `env` block:
+
+```json
+"DATABASE_URL": "postgresql+psycopg://ticketmaster:ticketmaster@localhost:5432/ticketmaster"
+```
+
+### Claude Code — HTTP
+
+```bash
+docker compose up -d
+claude mcp add --transport http ticketmaster-events http://localhost:8000/mcp
+```
+
 ## Caching
 
 Every `search_events` call is first answered from PostgreSQL when a fresh
