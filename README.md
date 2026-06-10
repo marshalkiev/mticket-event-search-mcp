@@ -146,6 +146,21 @@ logs a warning and falls back to calling the API directly.
 | `MCP_HOST` / `MCP_PORT` | `127.0.0.1` / `8000` | HTTP listener (compose uses `0.0.0.0`) |
 | `TM_CACHE_TTL_TODAY_MINUTES` | `15` | TTL for windows that include today |
 | `TM_CACHE_TTL_FUTURE_MINUTES` | `1440` | TTL for future-only windows |
+| `LOG_LEVEL` | `INFO` | Python log level (`DEBUG`, `INFO`, `WARNING`, ...) |
+
+## Logging
+
+Every `search_events` call logs its arguments, the cache outcome (disabled /
+hit / miss), the outgoing Ticketmaster request (API key redacted), the
+response status and timing, and any failure (HTTP status plus response body,
+or the network error class) before it is reported to the client.
+
+The SDK line `Terminating session: None` is normal: the server runs the
+streamable-HTTP transport in stateless mode, so each request gets a throwaway
+session (id `None`) that is torn down after the response. A connection that
+only shows `ListToolsRequest` / `ListPromptsRequest` means the client just
+enumerated capabilities — no tool was invoked and Ticketmaster was never
+contacted.
 
 ## Migrations
 

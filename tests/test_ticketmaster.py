@@ -74,6 +74,27 @@ def test_search_hits_discovery_endpoint_and_returns_json():
     assert "city=Berlin" in captured["url"]
 
 
+def test_search_logs_request_and_response_without_api_key(caplog):
+    import logging
+
+    def handler(request):
+        return httpx.Response(200, json={"_embedded": {"events": []}})
+
+    with caplog.at_level(logging.INFO, logger="ticketmaster_mcp.ticketmaster"):
+        search(
+            {"apikey": "secret-key", "city": "Berlin"},
+            transport=httpx.MockTransport(handler),
+        )
+    text = "\n".join(
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "ticketmaster_mcp.ticketmaster"
+    )
+    assert "secret-key" not in text
+    assert "city" in text
+    assert "200" in text
+
+
 def test_search_raises_on_http_error_status():
     def handler(request):
         return httpx.Response(401, json={"fault": "bad key"})

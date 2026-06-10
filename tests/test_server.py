@@ -1,3 +1,4 @@
+import logging
 from datetime import date
 
 import pytest
@@ -268,6 +269,85 @@ def test_cache_write_failure_still_returns_result(monkeypatch):
     assert out["count"] == 1
 
 
+def test_search_events_logs_invocation_and_result_count(monkeypatch, caplog):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    _patch_search(monkeypatch, result=RAW_RESPONSE)
+    with caplog.at_level(logging.INFO, logger="ticketmaster_mcp.server"):
+        search_events(location="Berlin", days_ahead=30)
+    text = caplog.text
+    assert "search_events" in text
+    assert "Berlin" in text
+    assert "cache disabled" in text
+    assert "1 event" in text
+
+
+def test_search_events_logs_cache_hit(monkeypatch, caplog):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: object())
+    cached = {"events": [{"name": "Cached Show"}], "count": 1}
+    monkeypatch.setattr(
+        server_module.cache, "get_cached_events", lambda engine, fp, now: cached
+    )
+    with caplog.at_level(logging.INFO, logger="ticketmaster_mcp.server"):
+        search_events(location="Berlin")
+    assert "cache hit" in caplog.text
+
+
+def test_search_events_logs_cache_miss(monkeypatch, caplog):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    monkeypatch.setattr(server_module.db, "get_engine", lambda: object())
+    monkeypatch.setattr(
+        server_module.cache, "get_cached_events", lambda engine, fp, now: None
+    )
+    monkeypatch.setattr(server_module.cache, "store_search", lambda *a, **k: None)
+    _patch_search(monkeypatch, result=RAW_RESPONSE)
+    with caplog.at_level(logging.INFO, logger="ticketmaster_mcp.server"):
+        search_events(location="Berlin")
+    assert "cache miss" in caplog.text
+
+
+def test_search_events_logs_missing_api_key(monkeypatch, caplog):
+    monkeypatch.delenv("TICKETMASTER_API_KEY", raising=False)
+    with caplog.at_level(logging.ERROR, logger="ticketmaster_mcp.server"):
+        with pytest.raises(ValueError):
+            search_events(location="Berlin")
+    assert "TICKETMASTER_API_KEY" in caplog.text
+
+
+def test_search_events_logs_http_error_with_status_and_body(monkeypatch, caplog):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    request = httpx.Request("GET", DISCOVERY_URL)
+    response = httpx.Response(401, request=request, json={"fault": "bad key"})
+    _patch_search(
+        monkeypatch,
+        exc=httpx.HTTPStatusError("401", request=request, response=response),
+    )
+    with caplog.at_level(logging.ERROR, logger="ticketmaster_mcp.server"):
+        with pytest.raises(RuntimeError):
+            search_events(location="Berlin")
+    assert "401" in caplog.text
+    assert "bad key" in caplog.text
+
+
+def test_search_events_logs_network_error(monkeypatch, caplog):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    request = httpx.Request("GET", DISCOVERY_URL)
+    _patch_search(monkeypatch, exc=httpx.ConnectError("boom", request=request))
+    with caplog.at_level(logging.ERROR, logger="ticketmaster_mcp.server"):
+        with pytest.raises(RuntimeError):
+            search_events(location="Berlin")
+    assert "ConnectError" in caplog.text
+
+
+def test_search_events_logs_invalid_arguments(monkeypatch, caplog):
+    monkeypatch.setenv("TICKETMASTER_API_KEY", "KEY")
+    with caplog.at_level(logging.ERROR, logger="ticketmaster_mcp.server"):
+        with pytest.raises(ValueError):
+            search_events()
+    assert "location" in caplog.text
+
+
 def _patch_run(monkeypatch):
     calls = []
 
@@ -290,6 +370,14 @@ def test_main_runs_stdio_when_requested(monkeypatch):
     calls = _patch_run(monkeypatch)
     server_module.main()
     assert calls == ["stdio"]
+
+
+def test_main_silences_httpx_request_logging(monkeypatch):
+    monkeypatch.delenv("MCP_TRANSPORT", raising=False)
+    _patch_run(monkeypatch)
+    logging.getLogger("httpx").setLevel(logging.NOTSET)
+    server_module.main()
+    assert logging.getLogger("httpx").level >= logging.WARNING
 
 
 def test_search_events_maps_other_status_to_generic_message(monkeypatch):

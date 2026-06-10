@@ -75,19 +75,32 @@ def search_events(
     `end_date` (ISO YYYY-MM-DD). `category` defaults to "music"; override it for
     other segments (e.g. "sports", "theatre"). `keyword` filters by free text.
     """
+    logger.info(
+        "search_events called: location=%r latitude=%s longitude=%s radius_km=%s "
+        "start_date=%r end_date=%r days_ahead=%s category=%r keyword=%r limit=%s",
+        location, latitude, longitude, radius_km,
+        start_date, end_date, days_ahead, category, keyword, limit,
+    )
     api_key = os.environ.get("TICKETMASTER_API_KEY")
     if not api_key:
+        logger.error("search_events failed: TICKETMASTER_API_KEY is not set")
         raise ValueError(
             "TICKETMASTER_API_KEY is not set. Get a free key at "
             "https://developer.ticketmaster.com/ and export it."
         )
 
-    validate_location(location, latitude, longitude)
+    try:
+        validate_location(location, latitude, longitude)
+    except ValueError as exc:
+        logger.error("search_events rejected invalid arguments: %s", exc)
+        raise
     start, end = resolve_window(start_date, end_date, days_ahead)
 
     engine = db.get_engine()
     fingerprint = norm = None
-    if engine is not None:
+    if engine is None:
+        logger.info("cache disabled (DATABASE_URL not set); querying Ticketmaster directly")
+    else:
         fingerprint, norm = cache.normalize_query(
             location=location,
             latitude=latitude,
@@ -107,7 +120,12 @@ def search_events(
             logger.warning("cache lookup failed; falling back to API", exc_info=True)
             hit = None
         if hit is not None:
+            logger.info(
+                "cache hit (fingerprint=%s); returning %d cached event(s)",
+                fingerprint[:12], len(hit.get("events", [])),
+            )
             return hit
+        logger.info("cache miss (fingerprint=%s); querying Ticketmaster", fingerprint[:12])
 
     params = build_params(
         api_key=api_key,
@@ -126,6 +144,9 @@ def search_events(
         data = search(params)
     except httpx.HTTPStatusError as exc:
         code = exc.response.status_code
+        logger.error(
+            "Ticketmaster returned HTTP %s, body: %s", code, exc.response.text[:500]
+        )
         if code == 401:
             raise RuntimeError(
                 "Ticketmaster rejected the API key (401). Check TICKETMASTER_API_KEY."
@@ -136,12 +157,16 @@ def search_events(
             )
         raise RuntimeError(f"Ticketmaster API error ({code}).")
     except httpx.RequestError as exc:
+        logger.error(
+            "Ticketmaster request failed: %s: %s", exc.__class__.__name__, exc
+        )
         raise RuntimeError(
             f"Could not reach Ticketmaster ({exc.__class__.__name__})."
         )
 
     raw_events = data.get("_embedded", {}).get("events", [])
     events = [asdict(event_from_raw(e)) for e in raw_events]
+    logger.info("Ticketmaster returned %d event(s)", len(events))
     if not events:
         result = {"events": [], "note": "no events found for these criteria"}
     else:
@@ -164,7 +189,15 @@ def search_events(
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=os.environ.get("LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        force=True,
+    )
+    # httpx logs full request URLs at INFO, which would leak the apikey param.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     transport = os.environ.get("MCP_TRANSPORT", "streamable-http")
+    logger.info("Starting ticketmaster-events MCP server (transport=%s)", transport)
     if transport == "stdio":
         mcp.run(transport="stdio")
     else:

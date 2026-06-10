@@ -1,6 +1,11 @@
 """Ticketmaster Discovery API client: build query params and perform the GET."""
 
+import logging
+import time
+
 import httpx
+
+logger = logging.getLogger(__name__)
 
 DISCOVERY_URL = "https://app.ticketmaster.com/discovery/v2/events.json"
 
@@ -42,7 +47,16 @@ def build_params(
 
 def search(params: dict, transport: httpx.BaseTransport | None = None) -> dict:
     """GET the Discovery API and return parsed JSON. Raises httpx errors."""
+    safe_params = {k: v for k, v in params.items() if k != "apikey"}
+    logger.info("GET %s params=%s", DISCOVERY_URL, safe_params)
+    started = time.monotonic()
     with httpx.Client(timeout=10.0, transport=transport) as client:
         response = client.get(DISCOVERY_URL, params=params)
+        logger.info(
+            "Ticketmaster responded HTTP %d in %.2fs (%d bytes)",
+            response.status_code,
+            time.monotonic() - started,
+            len(response.content),
+        )
         response.raise_for_status()
         return response.json()
